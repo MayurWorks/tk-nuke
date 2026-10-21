@@ -352,7 +352,15 @@ class NukeSessionCollector(HookBaseClass):
                         render_path
                     )
 
+                    # the render path may carry no output part (the studio's
+                    # Output/exr/<Shot>_<Step>_OS_v###.####.exr does not): then
+                    # the output is what the write node says it is
                     output_name = render_path_fields.get("output")
+                    if not output_name:
+                        output_knob = node.knob("sg_output")
+                        output_name = (
+                            output_knob.value() if output_knob else node.name()
+                        )
 
                     render_directory = os.path.dirname(render_path)
                     image_sequences = publisher.util.get_frame_sequences(
