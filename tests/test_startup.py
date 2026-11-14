@@ -32,54 +32,54 @@ class TestStartup(TankTestBase):
     Tests the startup logic for Nuke.
     """
 
-    # Mocked folder hierarchy for OSX
+    # Mocked folder hierarchies: the Nuke releases this engine supports
+    # (VERSION_OLDEST_COMPATIBLE in startup.py is 14.0v1; 15.2v1 is the
+    # studio's) and one below it, which must not be offered.
     _mac_mock_hierarchy = {
         "Applications": {
-            "Nuke10.0v5": [
-                "Hiero10.0v5.app",
-                "HieroPlayer10.0v5.app",
-                "Nuke10.0v5 Non-commercial.app",
-                "Nuke10.0v5.app",
-                "NukeAssist10.0v5.app",
-                "NukeStudio10.0v5 Non-commercial.app",
-                "NukeStudio10.0v5.app",
-                "NukeX10.0v5 Non-commercial.app",
-                "NukeX10.0v5.app",
+            "Nuke16.0v1": [
+                "Hiero16.0v1.app",
+                "HieroPlayer16.0v1.app",
+                "Nuke16.0v1 Non-commercial.app",
+                "Nuke16.0v1.app",
+                "NukeAssist16.0v1.app",
+                "NukeStudio16.0v1 Non-commercial.app",
+                "NukeStudio16.0v1.app",
+                "NukeX16.0v1 Non-commercial.app",
+                "NukeX16.0v1.app",
             ],
-            "Nuke9.0v8": [
-                "Hiero9.0v8.app",
-                "HieroPlayer9.0v8.app",
-                "Nuke9.0v8 Non-commercial.app",
-                "Nuke9.0v8.app",
-                "NukeAssist9.0v8.app",
-                "NukeStudio9.0v8 Non-commercial.app",
-                "NukeStudio9.0v8.app",
-                "NukeX9.0v8 Non-commercial.app",
-                "NukeX9.0v8.app",
+            "Nuke15.2v1": [
+                "Hiero15.2v1.app",
+                "HieroPlayer15.2v1.app",
+                "Nuke15.2v1 Non-commercial.app",
+                "Nuke15.2v1.app",
+                "NukeAssist15.2v1.app",
+                "NukeStudio15.2v1 Non-commercial.app",
+                "NukeStudio15.2v1.app",
+                "NukeX15.2v1 Non-commercial.app",
+                "NukeX15.2v1.app",
             ],
-            "Nuke8.0v4": [
-                "Nuke8.0v4 PLE.app",
-                "Nuke8.0v4.app",
-                "NukeAssist8.0v4.app",
-                "NukeX8.0v4.app",
+            "Nuke14.0v1": [
+                "Hiero14.0v1.app",
+                "HieroPlayer14.0v1.app",
+                "Nuke14.0v1 Non-commercial.app",
+                "Nuke14.0v1.app",
+                "NukeAssist14.0v1.app",
+                "NukeStudio14.0v1 Non-commercial.app",
+                "NukeStudio14.0v1.app",
+                "NukeX14.0v1 Non-commercial.app",
+                "NukeX14.0v1.app",
             ],
-            "Nuke7.0v10": [
-                "Nuke7.0v10 PLE.app",
-                "Nuke7.0v10.app",
-                "NukeAssist7.0v10.app",
-                "NukeX7.0v10.app",
-            ],
-            "Nuke7.0v9": [
-                "Nuke7.0v9 PLE.app",
-                "Nuke7.0v9.app",
-                "NukeAssist7.0v9.app",
-                "NukeX7.0v9.app",
-            ],
-            "Nuke6.3v6": [
-                "Nuke6.3v6 PLE",
-                "Nuke6.3v6.app",
-                "NukeAssist6.3v6.app",
-                "NukeX6.3v6.app",
+            "Nuke13.2v9": [
+                "Hiero13.2v9.app",
+                "HieroPlayer13.2v9.app",
+                "Nuke13.2v9 Non-commercial.app",
+                "Nuke13.2v9.app",
+                "NukeAssist13.2v9.app",
+                "NukeStudio13.2v9 Non-commercial.app",
+                "NukeStudio13.2v9.app",
+                "NukeX13.2v9 Non-commercial.app",
+                "NukeX13.2v9.app",
             ],
         }
     }
@@ -88,11 +88,10 @@ class TestStartup(TankTestBase):
     _windows_mock_hiearchy = {
         "C:\\": {
             "Program Files": {
-                "Nuke10.0v5": ["Nuke10.0.exe"],
-                "Nuke9.0v8": ["Nuke9.0.exe"],
-                "Nuke8.0v4": ["Nuke8.0.exe"],
-                "Nuke7.0v10": ["Nuke7.0.exe"],
-                "Nuke6.3v6": ["Nuke6.3.exe"],
+                "Nuke16.0v1": ["Nuke16.0.exe"],
+                "Nuke15.2v1": ["Nuke15.2.exe"],
+                "Nuke14.0v1": ["Nuke14.0.exe"],
+                "Nuke13.2v9": ["Nuke13.2.exe"],
             }
         }
     }
@@ -101,11 +100,10 @@ class TestStartup(TankTestBase):
     _linux_mock_hierarchy = {
         "usr": {
             "local": {
-                "Nuke10.0v5": ["Nuke10.0"],
-                "Nuke9.0v8": ["Nuke9.0"],
-                "Nuke8.0v4": ["Nuke8.0"],
-                "Nuke7.0v10": ["Nuke7.0"],
-                "Nuke6.3v6": ["Nuke6.3"],
+                "Nuke16.0v1": ["Nuke16.0"],
+                "Nuke15.2v1": ["Nuke15.2"],
+                "Nuke14.0v1": ["Nuke14.0"],
+                "Nuke13.2v9": ["Nuke13.2"],
             }
         }
     }
@@ -152,7 +150,7 @@ class TestStartup(TankTestBase):
             directory, basename = os.path.split(path)
             return self._recursive_split(directory) + [basename]
 
-    def _glob_wrapper39(self, directory, dironly):
+    def _glob_wrapper39(self, directory, *args):  # (dironly) on 3.9, (dir_fd, dironly) on 3.10+
         """
         This is a mocked implementation of glob._iterdir for Python >= 3.9.
         This method fakes a folder hierarchy.
@@ -171,6 +169,26 @@ class TestStartup(TankTestBase):
         # We're using dicts for intermediary folders and lists for leaf folders so iterate
         # on the items to get all the names.
         return current_depth_gen
+
+    def _fake_glob(self, pattern, *args, **kwargs):
+        """glob.glob over the mocked folder hierarchy: dicts are folders,
+        lists hold the files of a leaf folder."""
+        import fnmatch
+
+        tokens = self._recursive_split(pattern)
+        found = [([], self._get_os_neutral_hierarchy())]
+        for token in tokens:
+            matches = []
+            for parts, node in found:
+                if not isinstance(node, (dict, list)):
+                    continue
+                for name in node:
+                    if fnmatch.fnmatchcase(name, token):
+                        child = node[name] if isinstance(node, dict) else None
+                        matches.append((parts + [name], child))
+            found = matches
+        return [os.path.join(os.sep if pattern.startswith(os.sep) else "", *parts)
+                for parts, _node in found]
 
     def _glob_wrapper(self, directory, dironly):
         """
@@ -203,47 +221,38 @@ class TestStartup(TankTestBase):
         # is the same as os.listdir
         return list(self._glob_wrapper(directory, False))
 
-    def test_nuke10(self):
+    def test_nuke16(self):
         """
-        Ensures we are returning the right variants for Nuke 10.
-        """
-        self._test_nuke(
-            ["Nuke 10.0v5", "NukeX 10.0v5", "NukeStudio 10.0v5", "NukeAssist 10.0v5"],
-            "10.0v5",
-        )
-
-    def test_nuke9(self):
-        """
-        Ensures we are returning the right variants for Nuke 9.
+        Ensures we are returning the right variants for Nuke 16.
         """
         self._test_nuke(
-            ["Nuke 9.0v8", "NukeX 9.0v8", "NukeStudio 9.0v8", "NukeAssist 9.0v8"],
-            "9.0v8",
+            ["Nuke 16.0v1", "NukeX 16.0v1", "NukeStudio 16.0v1", "NukeAssist 16.0v1"],
+            "16.0v1",
         )
 
-    def test_nuke8(self):
+    def test_nuke15_2(self):
         """
-        Ensures we are returning the right variants for Nuke 8.
+        Ensures we are returning the right variants for Nuke 15.2 (the studio's).
         """
-        self._test_nuke(["Nuke 8.0v4", "NukeX 8.0v4", "NukeAssist 8.0v4"], "8.0v4")
+        self._test_nuke(
+            ["Nuke 15.2v1", "NukeX 15.2v1", "NukeStudio 15.2v1", "NukeAssist 15.2v1"],
+            "15.2v1",
+        )
 
-    def test_nuke7(self):
+    def test_nuke14(self):
         """
-        Ensures we are returning the right variants for Nuke 7.
+        Ensures the oldest compatible release (14.0v1) is offered.
         """
-        self._test_nuke(["Nuke 7.0v10", "NukeX 7.0v10", "NukeAssist 7.0v10"], "7.0v10")
+        self._test_nuke(
+            ["Nuke 14.0v1", "NukeX 14.0v1", "NukeStudio 14.0v1", "NukeAssist 14.0v1"],
+            "14.0v1",
+        )
 
-    def test_nuke7_9(self):
+    def test_nuke13(self):
         """
-        Ensures we are returning the right variants for Nuke 7.
+        Ensures releases older than VERSION_OLDEST_COMPATIBLE are not returned.
         """
-        self._test_nuke([], "7.0v9")
-
-    def test_nuke6(self):
-        """
-        Ensures that Nuke 6 or lower are not returned as they are not supported.
-        """
-        self._test_nuke([], "6.3v6")
+        self._test_nuke([], "13.2v9")
 
     @contextlib.contextmanager
     def _mock_folder_listing(self):
@@ -258,7 +267,10 @@ class TestStartup(TankTestBase):
             # It uses it's own _iterdir method, which still produces the same output.
 
             if sys.version_info[0:2] >= (3, 9):
-                with mock.patch("glob._iterdir", wraps=self._glob_wrapper39):
+                # glob's private helpers change between Python versions
+                # (3.10 added dir_fd, 3.11+ reworked _glob0), so the launcher's
+                # glob.glob itself is faked over the mocked hierarchy
+                with mock.patch("glob.glob", side_effect=self._fake_glob):
                     yield
 
             elif six.PY3:
