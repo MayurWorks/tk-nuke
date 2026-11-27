@@ -9,6 +9,8 @@
 # not expressly granted therein are reserved by Shotgun Software Inc.
 
 import os
+import re
+
 import nuke
 import sgtk
 from sgtk.util.filesystem import ensure_folder_exists
@@ -336,24 +338,43 @@ class NukeSessionPublishPlugin(HookBaseClass):
 
 def _nuke_find_additional_script_dependencies():
     """
-    Find all dependencies for the current nuke script
+    Find all dependencies for the current nuke script: the file of every Read,
+    as a sequence pattern. ShotGrid stores a published sequence's path with
+    %04d, so the Read's own pattern is what matches it; the evaluated knob (one
+    frame's file) never did, and the script publish was never linked to the
+    plates and renders it reads.
     """
-
-    # figure out all the inputs to the scene and pass them as dependency
-    # candidates
     dependency_paths = []
     for read_node in nuke.allNodes("Read"):
-        # make sure we have a file path and normalize it
+        knob = read_node.knob("file")
+        if knob is None:
+            continue
         # file knobs set to "" in Python will evaluate to None. This is
         # different than if you set file to an empty string in the UI, which
         # will evaluate to ""!
-        file_path = read_node.knob("file").evaluate()
+        file_path = knob.value()
+        if file_path and "[" in file_path:
+            # a TCL expression: only Nuke can resolve it (to this frame's file)
+            file_path = knob.evaluate()
         if not file_path:
             continue
-        file_path = sgtk.util.ShotgunPath.normalize(file_path)
-        dependency_paths.append(file_path)
+        file_path = _as_printf(sgtk.util.ShotgunPath.normalize(file_path))
+        if file_path not in dependency_paths:
+            dependency_paths.append(file_path)
 
     return dependency_paths
+
+
+def _as_printf(path):
+    """#### padding as printf: a.####.exr -> a.%04d.exr. A %0Nd path is
+    returned unchanged."""
+    match = re.search(r"#+", os.path.basename(path))
+    if not match:
+        return path
+    head, tail = os.path.split(path)
+    return os.path.join(
+        head, tail.replace(match.group(0), "%%0%dd" % len(match.group(0)), 1)
+    )
 
 
 def _save_session(path):

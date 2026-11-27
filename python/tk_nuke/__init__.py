@@ -19,7 +19,6 @@ in order to avoid import errors at startup and context switch.
 """
 
 import os
-import textwrap
 import nuke
 import sgtk
 import sys
@@ -32,6 +31,8 @@ from .menu_generation import (
 )
 
 from .context import ClassicStudioContextSwitcher, PluginStudioContextSwitcher  # noqa
+from .script_events import ScriptEvents
+from . import profiler  # noqa: F401  (engine.profiler)
 
 logger = sgtk.LogManager.get_logger(__name__)
 
@@ -121,157 +122,100 @@ def __engine_refresh(new_context):
             __create_tank_disabled_menu(e)
 
 
-def __sgtk_on_save_callback():
-    """
-    Callback that fires every time a file is saved.
+def _tk_for(path, engine):
+    """The running engine's Toolkit instance when ``path`` is inside one of
+    its project roots (no new Tank instance, no config re-read), otherwise
+    ``sgtk_from_path`` - the file may belong to another project."""
+    if engine is not None:
+        tk = engine.sgtk
+        target = os.path.normcase(os.path.normpath(path))
+        for root in (getattr(tk, "roots", None) or {}).values():
+            root = os.path.normcase(os.path.normpath(root or ""))
+            if root and root != os.sep and target.startswith(root + os.sep):
+                return tk
+    return sgtk.sgtk_from_path(path)
 
-    Carefully manage exceptions here so that a bug in Tank never
-    interrupts the normal workflows in Nuke.
-    """
-    # get the new file name
-    file_name = nuke.root().name()
 
+def _context_step(event):
+    """
+    Follow the script into its context on load and save.
+
+    The context comes from the script path and Toolkit's local path cache
+    (no ShotGrid round trip). When it is the context the engine already
+    has - workfiles2 switched before it opened or saved - nothing happens:
+    tk-core's change_context restarts every app and rebuilds the menu even
+    for the same context, which was most of the time an Open or Save took.
+
+    Errors never reach Nuke: the Toolkit menu shows them instead.
+    """
+    file_name = event.path
+    if not file_name:
+        return  # new / untitled script: nothing to follow
+    engine = sgtk.platform.current_engine()
+    if engine is not None and not engine.get_setting("automatic_context_switch"):
+        return
     try:
-        logger.debug("PTR Callback: addOnScriptSave('%s')" % file_name)
-        # this file could be in another project altogether, so create a new Tank
-        # API instance.
         try:
-            tk = sgtk.sgtk_from_path(file_name)
-            logger.debug("Tk instance '%r' associated with path '%s'" % (tk, file_name))
+            tk = _tk_for(file_name, engine)
         except sgtk.TankError as e:
-            logger.exception("Could not execute tank_from_path('%s')" % file_name)
+            logger.debug("No tk instance associated with '%s': %s" % (file_name, e))
+            # The current file does not belong to any known Toolkit project,
+            # check if the 'allow_keep_context_from_project' engine setting is
+            # enabled to see if we should keep the Project context
+            if (
+                event.kind == "load"
+                and engine is not None
+                and engine.get_setting("allow_keep_context_from_project")
+                and engine.context.project
+            ):
+                cur_project = engine.context.project
+                tk = sgtk.sgtk_from_entity("Project", cur_project["id"])
+                proj_ctx = tk.context_from_entity("Project", cur_project["id"])
+                if proj_ctx != engine.context:
+                    __engine_refresh(proj_ctx)
+                return
             __create_tank_disabled_menu(e)
             return
 
-        # try to get current ctx and inherit its values if possible
-        curr_ctx = None
-        curr_engine = sgtk.platform.current_engine()
-        if curr_engine:
-            curr_ctx = curr_engine.context
-
-        # and now extract a new context based on the file
+        curr_ctx = engine.context if engine is not None else None
         new_ctx = tk.context_from_path(file_name, curr_ctx)
-        logger.debug("New context computed to be: %r" % new_ctx)
-
-        # now restart the engine with the new context
+        if engine is not None and new_ctx == curr_ctx:
+            logger.debug("Context of '%s' is the current one, no context change" % file_name)
+            return
+        logger.debug("Context of '%s': %r (was %r)" % (file_name, new_ctx, curr_ctx))
         __engine_refresh(new_ctx)
-
     except Exception:
-        logger.exception("An exception was raised during addOnScriptSave callback.")
+        logger.exception("An exception was raised following the script's context (%s)." % event.kind)
         __create_tank_error_menu()
+
+
+_SCRIPT_EVENTS = ScriptEvents(context_step=_context_step)
+
+
+def get_script_events():
+    """The session's single load / save dispatcher (see script_events.py)."""
+    return _SCRIPT_EVENTS
 
 
 def sgtk_on_load_callback():
     """
-    Callback that fires every time a script is loaded.
-
-    Carefully manage exceptions here so that a bug in Tank never
-    interrupts the normal workflows in Nuke.
+    Everything that runs when a script is loaded: the context step, then
+    every app subscribed to "load". Nuke calls it through the dispatcher's
+    onScriptLoad; the plugin bootstrap calls it for the script that was
+    loaded before the engine was up.
     """
-    try:
-        logger.debug("PTR Callback: addOnScriptLoad")
-        # If we have opened a file then we should check if automatic
-        # context switching is enabled and change if possible
-        engine = sgtk.platform.current_engine()
-        file_name = nuke.root().name()
-        logger.debug("Currently running engine: %s" % (engine,))
-        logger.debug("File name to load: '%s'" % (file_name,))
-
-        if (
-            file_name != "Root"
-            and engine is not None
-            and engine.get_setting("automatic_context_switch")
-        ):
-            # We have a current script, and we have an engine and the current environment
-            # is set to automatic context switch, so we should attempt to change the
-            # context to suit the file that is open.
-            logger.debug(
-                "Engine running, a script is loaded into nuke and auto-context switch is on."
-            )
-            logger.debug("Will attempt to execute tank_from_path('%s')" % (file_name,))
-            try:
-                # todo: do we need to create a new tk object, instead should we just
-                # check that the context gets created correctly?
-                tk = sgtk.sgtk_from_path(file_name)
-                logger.debug("Instance '%s'is associated with '%s'" % (tk, file_name))
-            except sgtk.TankError as e:
-                logger.debug("No tk instance associated with '%s': %s" % (file_name, e))
-                # The current file does not belong to any known Toolkit project,
-                # check if the 'allow_keep_context_from_project' engine setting is
-                # enabled to see if we should keep the Project context
-                if engine.get_setting("allow_keep_context_from_project"):
-                    cur_project = engine.context.project
-                    if cur_project:
-                        logger.debug(
-                            "Trying to create context from Project '%s'"
-                            % (cur_project["name"])
-                        )
-                        tk = sgtk.sgtk_from_entity("Project", cur_project["id"])
-                        proj_ctx = tk.context_from_entity("Project", cur_project["id"])
-                        __engine_refresh(proj_ctx)
-                        return
-                __create_tank_disabled_menu(e)
-                return
-
-            # try to get current ctx and inherit its values if possible
-            curr_ctx = None
-            if sgtk.platform.current_engine():
-                curr_ctx = sgtk.platform.current_engine().context
-
-            logger.debug("")
-            new_ctx = tk.context_from_path(file_name, curr_ctx)
-            logger.debug("Current context: %r" % (curr_ctx,))
-            logger.debug("New context: %r" % (new_ctx,))
-            # Now switch to the context appropriate for the file
-            __engine_refresh(new_ctx)
-
-        elif file_name != "Root" and engine is None:
-            # we have no engine, this maybe because the integration disabled itself,
-            # due to a non Toolkit file being opened, prior to this new file. We must
-            # create a sgtk instance from the script path.
-            logger.debug("Nuke file is already loaded but no tk engine running.")
-            logger.debug("Will attempt to execute tank_from_path('%s')" % (file_name,))
-            try:
-                tk = sgtk.sgtk_from_path(file_name)
-                logger.debug("Instance '%s'is associated with '%s'" % (tk, file_name))
-            except sgtk.TankError as e:
-                logger.debug("No tk instance associated with '%s': %s" % (file_name, e))
-                __create_tank_disabled_menu(e)
-                return
-
-            new_ctx = tk.context_from_path(file_name)
-            logger.debug("New context: %r" % (new_ctx,))
-            # Now switch to the context appropriate for the file
-            __engine_refresh(new_ctx)
-
-    except Exception:
-        logger.exception("An exception was raised during addOnScriptLoad callback.")
-        __create_tank_error_menu()
-
-
-g_tank_callbacks_registered = False
+    _SCRIPT_EVENTS.on_load()
 
 
 def tank_ensure_callbacks_registered(engine=None):
     """
-    Make sure that we have callbacks tracking context state changes.
-    The OnScriptLoad callback really only comes into play when you're opening a file or creating a new script, when
-    there is no current script open in your Nuke session. If there is a script currently open then this will spawn a
-    new Nuke instance and the callback won't be called.
-    """
-    global g_tank_callbacks_registered
+    Make sure the one onScriptLoad / onScriptSave pair is registered with
+    Nuke. Idempotent, and kept for every engine setting: the apps' load /
+    save work goes through it too. Whether the context follows the script
+    is decided at each event (automatic_context_switch).
 
-    # Register only if we're missing an engine (to allow going from disabled to something else)
-    # or if the engine specifically requests for it.
-    if not engine or engine.get_setting("automatic_context_switch"):
-        if not g_tank_callbacks_registered:
-            nuke.addOnScriptLoad(sgtk_on_load_callback)
-            nuke.addOnScriptSave(__sgtk_on_save_callback)
-            g_tank_callbacks_registered = True
-    elif engine and not engine.get_setting("automatic_context_switch"):
-        # we have an engine but the automatic context switching has been disabled, we should ensure the callbacks
-        # are removed.
-        if g_tank_callbacks_registered:
-            nuke.removeOnScriptLoad(sgtk_on_load_callback)
-            nuke.removeOnScriptSave(__sgtk_on_save_callback)
-            g_tank_callbacks_registered = False
+    The OnScriptLoad callback only fires when a script is opened into an
+    empty session; opening into a session that holds a script makes Nuke
+    start a new process instead.
+    """
+    _SCRIPT_EVENTS.register()

@@ -330,106 +330,131 @@ class NukeSessionCollector(HookBaseClass):
         first_frame = int(nuke.root()["first_frame"].value())
         last_frame = int(nuke.root()["last_frame"].value())
 
-        for node in sg_writenode_app.get_all_write_nodes():
-            node = nuke.toNode(node)
-            render_path = node["file"].value()
+        for name in sg_writenode_app.get_all_write_nodes():
+            node = nuke.toNode(name)
+            if node is None:
+                continue
+            # one odd node (path edited by hand, template gone) must not stop
+            # the other renders from being collected
+            try:
+                self._collect_sg_writenode(
+                    parent_item, sg_writenode_app, node, first_frame, last_frame
+                )
+            except Exception as exc:
+                self.logger.warning(
+                    "Write node %s was not collected: %s" % (name, exc)
+                )
 
-            if render_path:
-                is_published = sg_writenode_app.get_published_status(node)
-                if not is_published:
-                    item_info = super(
-                        NukeSessionCollector, self
-                    )._get_item_info(render_path)
+    def _collect_sg_writenode(
+        self, parent_item, sg_writenode_app, node, first_frame, last_frame
+    ):
+        """One rendered, unpublished pipeline write node -> one item: an
+        image sequence, or a single file (the review category's MOV)."""
+        publisher = self.parent
+        render_path = node["file"].value()
+        if not render_path:
+            return
 
-                    item_type = "%s.sequence" % (item_info["item_type"],)
-                    type_display = "%s Sequence" % (item_info["type_display"],)
+        render_template = sg_writenode_app.get_node_render_template(node)
+        publish_template = sg_writenode_app.get_node_publish_template(node)
+        if render_template is None:
+            self.logger.warning(
+                "Write node %s has no render template; not collected."
+                % node.name()
+            )
+            return
 
-                    # construct publish name:
-                    render_template = (
-                        sg_writenode_app.get_node_render_template(node)
-                    )
-                    render_path_fields = render_template.get_fields(
-                        render_path
-                    )
+        render_path_fields = render_template.validate_and_get_fields(render_path)
+        if render_path_fields is None:
+            self.logger.warning(
+                "Write node %s renders to %s, which is not where the pipeline "
+                "puts its renders (was the path edited by hand?); not collected."
+                % (node.name(), render_path)
+            )
+            return
 
-                    # the render path may carry no output part (the studio's
-                    # Output/exr/<Shot>_<Step>_OS_v###.####.exr does not): then
-                    # the output is what the write node says it is
-                    output_name = render_path_fields.get("output")
-                    if not output_name:
-                        output_knob = node.knob("sg_output")
-                        output_name = (
-                            output_knob.value() if output_knob else node.name()
-                        )
+        is_sequence = "%" in render_path or "#" in render_path
+        if is_sequence:
+            sequence_files = self._rendered_frames(render_path)
+        else:
+            sequence_files = (
+                [render_path] if os.path.isfile(render_path) else []
+            )
+        if not sequence_files:
+            # nothing rendered yet
+            return
 
-                    render_directory = os.path.dirname(render_path)
-                    image_sequences = publisher.util.get_frame_sequences(
-                        render_directory
-                    )
-                    for image_sequence in image_sequences:
-                        if (
-                            image_sequence[0].replace(os.sep, "/")
-                            == render_path
-                        ):
+        if sg_writenode_app.get_published_status(node):
+            return
 
-                            sequence_files = []
-                            for file in image_sequence[1]:
-                                file = file.replace(os.sep, "/")
-                                sequence_files.append(file)
+        item_info = super(NukeSessionCollector, self)._get_item_info(
+            render_path
+        )
+        if is_sequence:
+            item_type = "%s.sequence" % (item_info["item_type"],)
+            type_display = "%s Sequence" % (item_info["type_display"],)
+        else:
+            item_type = item_info["item_type"]
+            type_display = item_info["type_display"]
 
-                            # get the version number from the render path
-                            version_number = render_path_fields.get("version")
+        # the render path may carry no output part (the studio's
+        # Output/exr/<Shot>_<Step>_OS_v###.####.exr does not): then the output
+        # is what the write node says it is
+        output_name = render_path_fields.get("output")
+        if not output_name:
+            output_knob = node.knob("sg_output")
+            output_name = output_knob.value() if output_knob else node.name()
 
-                            # use the path basename and nuke writenode name for display
-                            display_name = "%s (%s)" % (
-                                output_name,
-                                node.name(),
-                            )
+        display_name = "%s (%s)" % (output_name, node.name())
+        item = parent_item.create_item(item_type, type_display, display_name)
+        item.set_icon_from_path(item_info["icon_path"])
 
-                            # Set publish name
-                            publish_name = publisher.util.get_publish_name(
-                                render_path
-                            )
+        if is_sequence:
+            # an image: the frame is the thumbnail
+            item.set_thumbnail_from_path(sequence_files[0])
+            item.thumbnail_enabled = False
 
-                            # create and populate the item
-                            item = parent_item.create_item(
-                                item_type, type_display, display_name
-                            )
-                            item.set_icon_from_path(item_info["icon_path"])
+        item.properties["path"] = render_path
+        if is_sequence:
+            item.properties["sequence_paths"] = sequence_files
+        item.properties["publish_name"] = publisher.util.get_publish_name(
+            render_path, sequence=is_sequence
+        )
+        item.properties["publish_version"] = render_path_fields.get("version")
+        item.properties["publish_template"] = publish_template
+        item.properties["work_template"] = render_template
+        item.properties["colorspace"] = sg_writenode_app.get_colorspace(node)
+        item.properties["first_frame"] = first_frame
+        item.properties["last_frame"] = last_frame
+        item.properties["sg_writenode"] = node
+        # name too: nuke.toNode gives a new wrapper each call, so code that
+        # looks for "the item of this node" compares names
+        item.properties["sg_writenode_name"] = node.name()
+        item.properties["sg_writenode_output"] = output_name
+        # main / prerender / review: what Submit for Review ticks by default
+        category_knob = node.knob("sg_category") or node.knob("category")
+        item.properties["sg_writenode_category"] = (
+            category_knob.value() if category_knob else None
+        )
 
-                            # if the supplied path is an image, use the path as # the thumbnail.
-                            item.set_thumbnail_from_path(render_path)
+        # we have a publish template so disable context change. This is a
+        # temporary measure until the publisher handles context switching
+        # natively.
+        item.context_change_allowed = False
 
-                            # disable thumbnail creation since we get it for free
-                            item.thumbnail_enabled = False
+        self.logger.info("Collected file: %s" % (render_path,))
+        return item
 
-                            item.properties["path"] = render_path
-                            item.properties["sequence_paths"] = sequence_files
-                            item.properties["publish_name"] = publish_name
-                            item.properties["publish_version"] = version_number
-                            item.properties[
-                                "publish_template"
-                            ] = sg_writenode_app.get_node_publish_template(
-                                node
-                            )
-                            item.properties[
-                                "work_template"
-                            ] = sg_writenode_app.get_node_render_template(node)
-                            item.properties[
-                                "colorspace"
-                            ] = sg_writenode_app.get_colorspace(node)
-                            item.properties["first_frame"] = first_frame
-                            item.properties["last_frame"] = last_frame
-                            item.properties["sg_writenode"] = node
-
-                            # we have a publish template so disable context change. This
-                            # is a temporary measure until the publisher handles context
-                            # switching natively.
-                            item.context_change_allowed = False
-
-                            self.logger.info(
-                                "Collected file: %s" % (render_path,)
-                            )
+    def _rendered_frames(self, render_path):
+        """The frame files on disk of the sequence ``render_path`` (a %04d /
+        #### pattern), in frame order; [] when none."""
+        render_path = render_path.replace(os.sep, "/")
+        for pattern, files in self.parent.util.get_frame_sequences(
+            os.path.dirname(render_path)
+        ):
+            if pattern.replace(os.sep, "/") == render_path:
+                return sorted(f.replace(os.sep, "/") for f in files)
+        return []
 
     def _get_node_colorspace(self, node):
         """

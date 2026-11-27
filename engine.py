@@ -142,6 +142,24 @@ class NukeEngine(sgtk.platform.Engine):
         return self._menu_generator
 
     @property
+    def script_events(self):
+        """
+        The session's single onScriptLoad / onScriptSave dispatcher. Studio
+        apps subscribe to it instead of registering their own Nuke callbacks
+        (see python/tk_nuke/script_events.py).
+        """
+        import tk_nuke
+
+        return tk_nuke.get_script_events()
+
+    @property
+    def profiler(self):
+        """Opt-in Open / Save timing, SX_PROFILE=1 (python/tk_nuke/profiler.py)."""
+        import tk_nuke
+
+        return tk_nuke.profiler.PROFILER
+
+    @property
     def in_plugin_mode(self):
         """
         Indicates if we are running one of the builtin plugins.
@@ -756,11 +774,14 @@ Please report any issues to:
         self.logger.debug("tk-nuke context changed to %s", str(new_context))
 
         # We also need to run the post init for Nuke, which will handle
-        # getting any gizmos setup.
+        # getting any gizmos setup. In plain Nuke it also builds a new menu,
+        # so the menu is only rebuilt here for Hiero / Nuke Studio (it used
+        # to be built twice on every Nuke context change).
         if not self.hiero_enabled:
             self.post_app_init_nuke()
+        nuke_menu_built = not self.hiero_enabled and not self.studio_enabled
 
-        if self.has_ui and self._context_change_menu_rebuild:
+        if self.has_ui and self._context_change_menu_rebuild and not nuke_menu_built:
             self.menu_generator.create_menu()
 
     #####################################################################################
